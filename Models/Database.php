@@ -2,12 +2,13 @@
 
 class Database
 {
-    private string $data_source_name;
-    private string $username;
-    private string $password;
-    private ?PDO $pdo = null;
+    // Removed typed properties for PHP 7.0 compatibility
+    private $data_source_name;
+    private $username;
+    private $password;
+    private $pdo; // ?PDO not available in PHP 7.0 type hints for properties
 
-    public function __construct(string $database_name)
+    public function __construct($database_name)
     {
         $this->data_source_name = "mysql:host=localhost;dbname=" . $database_name;
         $this->username = "root";
@@ -21,12 +22,13 @@ class Database
         }
     }
 
-
-    public function add(string $table, array $values): bool
+    // ... existing code ...
+    public function add($table, array $values)
     {
         if ($this->pdo) {
             $columns = implode(", ", array_keys($values));
-            $placeholders = implode(", ", array_map(fn($value) => ":$value", array_keys($values)));
+            // Replaced arrow function with PHP 7.0-compatible closure
+            $placeholders = implode(", ", array_map(function ($value) { return ":$value"; }, array_keys($values)));
 
             $query = "INSERT INTO $table ($columns) VALUES ($placeholders)";
             $statement = $this->pdo->prepare($query);
@@ -40,11 +42,10 @@ class Database
         return false;
     }
 
-
-    public function delete(string $table, array $values): bool
+    public function delete($table, array $values)
     {
         if ($this->pdo) {
-            $whereClause = implode(' AND ', array_map(fn($key) => "$key = :$key", array_keys($values)));
+            $whereClause = implode(' AND ', array_map(function ($key) { return "$key = :$key"; }, array_keys($values)));
 
             $query = "DELETE FROM $table WHERE $whereClause";
             $statement = $this->pdo->prepare($query);
@@ -62,13 +63,12 @@ class Database
         return false;
     }
 
-
-    public function set(string $table, array $values): bool
+    public function set($table, array $values)
     {
         if ($this->pdo && isset($values['id'])) {
             $id = $values['id'];
             unset($values['id']);
-            $set_clause = implode(", ", array_map(fn($key) => "$key = :$key", array_keys($values)));
+            $set_clause = implode(", ", array_map(function ($key) { return "$key = :$key"; }, array_keys($values)));
 
             $query = "UPDATE $table SET $set_clause WHERE id = :id";
             $statement = $this->pdo->prepare($query);
@@ -83,8 +83,7 @@ class Database
         return false;
     }
 
-
-    public function get(string $table, ?string $where = null, ?array $params = null): array|false
+    public function get($table, $where = null, $params = null)
     {
         if ($this->pdo) {
             $query = 'SELECT * FROM ' . $table . ($where ? ' WHERE ' . $where : '');
@@ -103,8 +102,7 @@ class Database
         return false;
     }
 
-
-    public function find(string $table, int $id): array|false
+    public function find($table, $id)
     {
         if ($this->pdo) {
             $query = 'SELECT * FROM ' . $table . ' WHERE id = :id';
@@ -115,7 +113,7 @@ class Database
                 $statement->execute();
                 $result = $statement->fetch(PDO::FETCH_ASSOC);
                 $statement->closeCursor();
-                return $result ?: false;
+                return $result ? $result : false;
             } catch (PDOException $e) {
                 return false;
             }
@@ -123,8 +121,7 @@ class Database
         return false;
     }
 
-
-    public function count(string $table, ?string $where = null, ?array $params = null): int
+    public function count($table, $where = null, $params = null)
     {
         if ($this->pdo) {
             $query = 'SELECT COUNT(*) FROM ' . $table . ($where ? ' WHERE ' . $where : '');
@@ -140,14 +137,12 @@ class Database
         return 0;
     }
 
-
-    public function exists(string $table, ?string $where = null, ?array $params = null): bool
+    public function exists($table, $where = null, $params = null)
     {
         return $this->count($table, $where, $params) > 0;
     }
 
-
-    public function getPDO(): ?PDO
+    public function getPDO()
     {
         return $this->pdo;
     }
