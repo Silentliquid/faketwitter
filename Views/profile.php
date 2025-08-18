@@ -1,125 +1,161 @@
-<?php
-require_once '../Models/Database.php';
-require_once '../Views/follow.php';
-
-session_start();
-
-$db = new Database('tweetsclone');
+=<?php
+if (session_status() === PHP_SESSION_NONE) { session_start(); }
+require_once __DIR__ . '/../Models/Database.php';
+$db  = new Database('tweetsclone');
 $conn = $db->getPDO();
-$follow = new Follow($conn);
 
-if (!isset($_SESSION["loggedin"]) || $_SESSION["loggedin"] !== true) {
-    header("Location: login.php");
-    exit;
-}
+$path = trim(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/');
+$maybe = basename($path) !== 'profile.php' ? basename($path) : '';
+$username = trim($_GET['username'] ?? $maybe);
 
-
-if (isset($_GET['username'])) {
-    $username = $_GET['username'];
-
-
-    $user = $db->get('users', 'username = :username', ['username' => $username]);
-
-    if ($user) {
-        $userId = $user[0]['id']; // Get the user ID
-        $tweets = $db->get('tweets', 'user_id = :user_id', ['user_id' => $userId]);
-        $isFollowing = $follow->isFollowing($_SESSION['user_id'], $userId);
-    } else {
-
-        echo "User not found.";
-        exit;
-    }
-} else {
-
-    $userId = $_SESSION['user_id'];
+if ($username === '' && !empty($_SESSION['username'])) {
     $username = $_SESSION['username'];
-    $tweets = $db->get('tweets', 'user_id = :user_id', ['user_id' => $userId]);
-    $isFollowing = false;
 }
 
+$u = $conn->prepare('SELECT id, username FROM users WHERE username = :u');
+$u->execute([':u' => $username]);
+$profile = $u->fetch(PDO::FETCH_ASSOC);
 
-$followedUsers = $conn->prepare("SELECT u.username FROM users u JOIN follows f ON u.id = f.followee_id WHERE f.follower_id = :follower_id");
-$followedUsers->execute(['follower_id' => $_SESSION['user_id']]);
-$followedUsersList = $followedUsers->fetchAll(PDO::FETCH_ASSOC);
-
-// Handle follow/unfollow action
-if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    if (isset($_POST['follow'])) {
-        $follow->follow($_SESSION['user_id'], $userId);
-    } elseif (isset($_POST['unfollow'])) {
-        $follow->unfollow($_SESSION['user_id'], $userId);
-    }
-    header("Location: profile.php?username=" . urlencode($username));
+if (!$profile) {
+    http_response_code(404);
+    include __DIR__ . '/404.php';
     exit;
+}
+
+$profileId = (int)$profile['id'];
+$me        = (int)($_SESSION['user_id'] ?? 0);
+$amSelf    = $me && $me === $profileId;
+
+$t = $conn->prepare("
+  SELECT id, content, image_path, created_at
+  FROM tweets
+  WHERE user_id = :uid
+  ORDER BY created_at DESC
+");
+$t->execute([':uid' => $profileId]);
+$tweets = $t->fetchAll(PDO::FETCH_ASSOC);
+
+$c1 = $conn->prepare('SELECT COUNT(*) FROM follows WHERE followee_id = :pid'); // followers
+$c1->execute([':pid' => $profileId]);
+$followersCount = (int)$c1->fetchColumn();
+
+$c2 = $conn->prepare('SELECT COUNT(*) FROM follows WHERE follower_id = :pid'); // following
+$c2->execute([':pid' => $profileId]);
+$followingCount = (int)$c2->fetchColumn();
+
+$followers = $conn->prepare("
+  SELECT u.username
+  FROM follows f
+  JOIN users u ON u.id = f.follower_id
+  WHERE f.followee_id = :pid
+  ORDER BY u.username
+");
+$followers->execute([':pid' => $profileId]);
+$followers = $followers->fetchAll(PDO::FETCH_ASSOC);
+
+$following = $conn->prepare("
+  SELECT u.username
+  FROM follows f
+  JOIN users u ON u.id = f.followee_id
+  WHERE f.follower_id = :pid
+  ORDER BY u.username
+");
+$following->execute([':pid' => $profileId]);
+$following = $following->fetchAll(PDO::FETCH_ASSOC);
+
+$isFollowing = false;
+if ($me && !$amSelf) {
+    $chk = $conn->prepare('SELECT 1 FROM follows WHERE follower_id = :me AND followee_id = :them');
+    $chk->execute([':me' => $me, ':them' => $profileId]);
+    $isFollowing = (bool)$chk->fetchColumn();
 }
 ?>
-
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?php echo htmlspecialchars($username); ?>'s Profile</title>
-    <link rel="stylesheet" href="css/layout.css">
+    <meta charset="utf-8">
+    <title>@<?= htmlspecialchars($profile['username']) ?> · Profile</title>
+    <link rel="stylesheet" href="../css/layout.css">
 </head>
 <body>
 <div class="navbar">
-    <img src="../images/screenshot.jpg" alt="Logo" class="logo">
+    <a href="index.php" style="display:flex;align-items:center;gap:8px">
+        <img class="logo" src="../assets/bleeter-logo.png" alt="Bleeter">
+    </a>
     <nav>
         <a href="index.php">Home</a>
-        <a href="register.php">Register</a>
-        <a href="login.php">Login</a>
-        <a href="profile.php">Your Profile</a>
+        <a href="profile.php">Profile</a>
+        <?php if ($me): ?><a href="newtweet.php">New Tweet</a><a href="logout.php">Logout</a><?php else: ?><a href="login.php">Login</a><a href="register.php">Register</a><?php endif; ?>
     </nav>
 </div>
 
-<div class="container">
-    <div class="profile-content">
-        <div class="main-content">
-            <h2><?php echo htmlspecialchars($username); ?>'s Profile</h2>
-
-            <!-- Follow/Unfollow Button -->
-            <?php if ($_SESSION['user_id'] !== $userId): ?>
-                <form method="POST" action="profile.php?username=<?php echo urlencode($username); ?>">
-                    <?php if ($isFollowing): ?>
-                        <button type="submit" name="unfollow">Unfollow</button>
-                    <?php else: ?>
-                        <button type="submit" name="follow">Follow</button>
-                    <?php endif; ?>
+<div class="timeline">
+    <div class="profile-header">
+        <div class="profile-title">@<?= htmlspecialchars($profile['username']) ?><?= $amSelf ? ' (You)' : '' ?></div>
+        <div class="profile-right">
+            <?php if ($me && !$amSelf): ?>
+                <form action="follow.php" method="post" class="inline">
+                    <input type="hidden" name="followee_id" value="<?= $profileId ?>">
+                    <input type="hidden" name="username" value="<?= htmlspecialchars($profile['username']) ?>">
+                    <input type="hidden" name="action" value="<?= $isFollowing ? 'unfollow' : 'follow' ?>">
+                    <button type="submit"><?= $isFollowing ? 'Unfollow' : 'Follow' ?></button>
                 </form>
             <?php endif; ?>
+            <div class="counts">
+                <a class="count-pill" href="#followers"><?= $followersCount ?> Followers</a>
+                <a class="count-pill" href="#following"><?= $followingCount ?> Following</a>
+            </div>
+        </div>
+    </div>
 
-            <div class="tweets">
-                <?php if (!empty($tweets)): ?>
-                    <?php foreach ($tweets as $tweet): ?>
-                        <div class="tweet">
-                            <p><?php echo htmlspecialchars($tweet['content']); ?></p>
-                            <?php if ($tweet['image_data']): ?>
-                                <img src="data:image/jpeg;base64,<?php echo base64_encode($tweet['image_data']); ?>" alt="Tweet Image" style="max-width: 100%; height: auto;">
-                            <?php endif; ?>
-                            <span>Posted at <?php echo $tweet['created_at']; ?></span>
-                        </div>
-                    <?php endforeach; ?>
+    <div class="tweets">
+        <?php if (!$tweets): ?>
+            <div class="tweet"><p class="muted">No tweets yet.</p></div>
+        <?php else: foreach ($tweets as $tweet): ?>
+            <article class="tweet">
+                <header>
+                    <time datetime="<?= htmlspecialchars($tweet['created_at']) ?>"><?= htmlspecialchars($tweet['created_at']) ?></time>
+                </header>
+
+                <?php if (!empty($tweet['content'])): ?>
+                    <p><?= nl2br(htmlspecialchars($tweet['content'])) ?></p>
+                <?php endif; ?>
+
+                <?php if (!empty($tweet['image_path'])): ?>
+                    <img src="../<?= htmlspecialchars($tweet['image_path']) ?>" alt="">
+                <?php endif; ?>
+            </article>
+        <?php endforeach; endif; ?>
+    </div>
+
+    <section class="card connections">
+        <div class="two-col">
+            <div>
+                <h3 id="followers">Followers (<?= $followersCount ?>)</h3>
+                <?php if (!$followersCount): ?>
+                    <p class="muted">No followers yet.</p>
                 <?php else: ?>
-                    <p>No tweets found.</p>
+                    <ul class="userlist">
+                        <?php foreach ($followers as $row): ?>
+                            <li><a href="profile.php?username=<?= urlencode($row['username']) ?>">@<?= htmlspecialchars($row['username']) ?></a></li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
+            </div>
+            <div>
+                <h3 id="following">Following (<?= $followingCount ?>)</h3>
+                <?php if (!$followingCount): ?>
+                    <p class="muted">Not following anyone.</p>
+                <?php else: ?>
+                    <ul class="userlist">
+                        <?php foreach ($following as $row): ?>
+                            <li><a href="profile.php?username=<?= urlencode($row['username']) ?>">@<?= htmlspecialchars($row['username']) ?></a></li>
+                        <?php endforeach; ?>
+                    </ul>
                 <?php endif; ?>
             </div>
         </div>
-
-        <div class="sidebar">
-            <h3>People You Follow</h3>
-            <ul>
-                <?php if (!empty($followedUsersList)): ?>
-                    <?php foreach ($followedUsersList as $followedUser): ?>
-                        <li><a href="profile.php?username=<?php echo urlencode($followedUser['username']); ?>"><?php echo htmlspecialchars($followedUser['username']); ?></a></li>
-                    <?php endforeach; ?>
-                <?php else: ?>
-                    <li>You are not following anyone yet.</li>
-                <?php endif; ?>
-            </ul>
-        </div>
-    </div>
+    </section>
 </div>
 </body>
 </html>
-

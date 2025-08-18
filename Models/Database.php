@@ -2,17 +2,17 @@
 
 class Database
 {
-    // Removed typed properties for PHP 7.0 compatibility
     private $data_source_name;
     private $username;
     private $password;
-    private $pdo; // ?PDO not available in PHP 7.0 type hints for properties
+    private $pdo;
 
     public function __construct($database_name)
     {
-        $this->data_source_name = "mysql:host=localhost;dbname=" . $database_name;
-        $this->username = "root";
-        $this->password = "";
+        // ✅ Uses TCP connection & correct DB name
+        $this->data_source_name = "mysql:host=127.0.0.1;port=3306;dbname=" . $database_name;
+        $this->username = "root";        // Update if different
+        $this->password = "rootpass";    // Update if different
 
         try {
             $this->pdo = new PDO($this->data_source_name, $this->username, $this->password);
@@ -22,13 +22,11 @@ class Database
         }
     }
 
-    // ... existing code ...
     public function add($table, array $values)
     {
         if ($this->pdo) {
             $columns = implode(", ", array_keys($values));
-            // Replaced arrow function with PHP 7.0-compatible closure
-            $placeholders = implode(", ", array_map(function ($value) { return ":$value"; }, array_keys($values)));
+            $placeholders = implode(", ", array_map(fn($v) => ":$v", array_keys($values)));
 
             $query = "INSERT INTO $table ($columns) VALUES ($placeholders)";
             $statement = $this->pdo->prepare($query);
@@ -45,13 +43,12 @@ class Database
     public function delete($table, array $values)
     {
         if ($this->pdo) {
-            $whereClause = implode(' AND ', array_map(function ($key) { return "$key = :$key"; }, array_keys($values)));
-
+            $whereClause = implode(' AND ', array_map(fn($k) => "$k = :$k", array_keys($values)));
             $query = "DELETE FROM $table WHERE $whereClause";
             $statement = $this->pdo->prepare($query);
 
-            foreach ($values as $key => $value) {
-                $statement->bindValue(":$key", $value);
+            foreach ($values as $k => $v) {
+                $statement->bindValue(":$k", $v);
             }
 
             try {
@@ -68,7 +65,7 @@ class Database
         if ($this->pdo && isset($values['id'])) {
             $id = $values['id'];
             unset($values['id']);
-            $set_clause = implode(", ", array_map(function ($key) { return "$key = :$key"; }, array_keys($values)));
+            $set_clause = implode(", ", array_map(fn($k) => "$k = :$k", array_keys($values)));
 
             $query = "UPDATE $table SET $set_clause WHERE id = :id";
             $statement = $this->pdo->prepare($query);
@@ -87,7 +84,6 @@ class Database
     {
         if ($this->pdo) {
             $query = 'SELECT * FROM ' . $table . ($where ? ' WHERE ' . $where : '');
-
             $statement = $this->pdo->prepare($query);
 
             try {
@@ -113,7 +109,7 @@ class Database
                 $statement->execute();
                 $result = $statement->fetch(PDO::FETCH_ASSOC);
                 $statement->closeCursor();
-                return $result ? $result : false;
+                return $result ?: false;
             } catch (PDOException $e) {
                 return false;
             }

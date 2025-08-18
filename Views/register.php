@@ -1,68 +1,63 @@
 <?php
-if ($_SERVER["REQUEST_METHOD"] ?? '' == "POST") {
+if (session_status() === PHP_SESSION_NONE) { session_start(); }
+require_once __DIR__ . '/../Models/Database.php';
 
-    $username = trim($_POST["username"]);
-    $email = trim($_POST["email"]);
-    $password = $_POST["password"];
+$db  = new Database('tweetsclone');
+$conn = $db->getPDO();
 
-    if (empty($username) || empty($email) || empty($password)) {
-        $error = "All fields are required.";
+$error = '';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $username = trim($_POST['username'] ?? '');
+    $email    = trim($_POST['email'] ?? '');
+    $pass     = $_POST['password'] ?? '';
+    $confirm  = $_POST['confirm'] ?? '';
+
+    if ($username === '' || $email === '' || $pass === '' || $confirm === '') {
+        $error = 'All fields are required.';
+    } elseif ($pass !== $confirm) {
+        $error = 'Passwords do not match.';
     } else {
-        $db = new Database('tweetsclone');
-
-
-        $existingUser = $db->get('users', 'username = :username OR email = :email', [
-            'username' => $username,
-            'email' => $email
-        ]);
-
-        if ($existingUser) {
-            $error = "Username or email is already taken.";
+        $exists = $conn->prepare('SELECT 1 FROM users WHERE username=:u OR email=:e');
+        $exists->execute([':u'=>$username, ':e'=>$email]);
+        if ($exists->fetch()) {
+            $error = 'Username or email already taken.';
         } else {
-
-            $hashedPassword = password_hash($password, PASSWORD_DEFAULT);
-            $db->add('users', [
-                'username' => $username,
-                'email' => $email,
-                'password' => $hashedPassword
-            ]);
-
-            header("Location: login.php");
+            $hash = password_hash($pass, PASSWORD_DEFAULT);
+            $ins  = $conn->prepare('INSERT INTO users (username, email, password) VALUES (:u, :e, :p)');
+            $ins->execute([':u'=>$username, ':e'=>$email, ':p'=>$hash]);
+            header('Location: login.php');
             exit;
         }
     }
 }
 ?>
-
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="utf-8">
     <title>Register</title>
-    <link rel="stylesheet" href="css/layout.css">
+    <link rel="stylesheet" href="../css/layout.css">
 </head>
 <body>
 <div class="navbar">
-    <img src="../images/screenshot.jpg" alt="Logo" class="logo">
     <nav>
-        <a href="index.php">Home</a>
-        <a href="profile.php">Profile</a>
         <a href="login.php">Login</a>
+        <a href="register.php">Register</a>
     </nav>
 </div>
 
 <div class="container">
-    <h2>Register</h2>
-    <form method="POST" action="register.php">
-        <input type="text" name="username" placeholder="Username" required>
-        <input type="email" name="email" placeholder="Email" required>
-        <input type="password" name="password" placeholder="Password" required>
-        <button type="submit">Register</button>
-    </form>
-    <?php if (isset($error)): ?>
-        <p><?php echo $error; ?></p>
-    <?php endif; ?>
+    <?php if ($error): ?><div class="errors"><p><?= htmlspecialchars($error) ?></p></div><?php endif; ?>
+    <div class="tweet-box">
+        <form method="post" autocomplete="off">
+            <input type="text" name="username" placeholder="Username" maxlength="50" required style="width:100%;padding:10px;margin-bottom:10px">
+            <input type="email" name="email" placeholder="Email" maxlength="255" required style="width:100%;padding:10px;margin-bottom:10px">
+            <input type="password" name="password" placeholder="Password" required style="width:100%;padding:10px;margin-bottom:10px">
+            <input type="password" name="confirm" placeholder="Confirm Password" required style="width:100%;padding:10px;margin-bottom:10px">
+            <button type="submit">Sign up</button>
+        </form>
+    </div>
 </div>
 </body>
 </html>
